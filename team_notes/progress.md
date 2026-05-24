@@ -82,6 +82,43 @@ git checkout -b team/setup-progress-tracking
 - Push branch lên `origin`.
 - Tạo pull request vào `main` nếu cần review trong nhóm.
 
+### 2026-05-24 - Push branch setup lên fork
+
+**Người thực hiện:** Codex
+
+**Thay đổi chính:**
+
+- Commit cấu trúc workspace team trên branch `team/setup-progress-tracking`.
+- Push branch lên `origin`, là fork `hunglee149/Bomberland-GDGoC-AI-Challenge`.
+- Tắt push URL của `upstream` để tránh vô tình push lên repo gốc `VLTisME/Bomberland-GDGoC-AI-Challenge`.
+- Xác nhận Pull Request sẽ merge từ `team/setup-progress-tracking` vào `main` của chính repo `hunglee149`.
+
+**Cách kiểm thử:**
+
+```bash
+git remote -v
+git ls-remote --heads origin
+git status -sb
+```
+
+**Kết quả:**
+
+- `origin` trỏ tới `https://github.com/hunglee149/Bomberland-GDGoC-AI-Challenge.git`.
+- `upstream` chỉ còn dùng để fetch, push bị đặt thành `DISABLED`.
+- Remote `origin` có branch `team/setup-progress-tracking`.
+- Link Pull Request đúng:
+
+```text
+https://github.com/hunglee149/Bomberland-GDGoC-AI-Challenge/compare/main...hunglee149:Bomberland-GDGoC-AI-Challenge:team/setup-progress-tracking?expand=1
+```
+
+**Việc tiếp theo:**
+
+- Review diff trên GitHub.
+- Tạo Pull Request trong repo `hunglee149`.
+- Merge PR vào `main`.
+- Sau khi merge, pull `origin/main` về local và tạo branch mới cho agent rule-based đầu tiên.
+
 ## Backlog
 
 - [ ] Tạo agent rule-based có khả năng né bom cơ bản.
