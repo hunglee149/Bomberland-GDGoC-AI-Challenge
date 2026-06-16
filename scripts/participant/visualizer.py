@@ -7,20 +7,34 @@ from pathlib import Path
 
 import numpy as np
 import pygame
-import torch
+
+try:
+	import torch
+except Exception:
+	torch = None
 
 parent_dir = Path(__file__).resolve().parent.parent
 # Add parent directory to sys.path if not already present
 if str(parent_dir) not in sys.path:
-    sys.path.insert(0, str(parent_dir))
+	sys.path.insert(0, str(parent_dir))
 
 from engine import BomberEnv
 from agent import RandomAgent, SimpleRuleAgent, SmarterRuleAgent, TacticalRuleAgent, GeniusRuleAgent, BoxFarmerAgent
-from training import encode_obs, DQNAgent, DQfDAgent
-from training.SQIL import encode_obs as sqil_encode_obs
-from training.bc_ppo_lstm import BC_PPO_LSTM_Agent, is_bc_ppo_lstm_checkpoint
-from training.bc_ppo_lstm_attn_selfplay import ActorCriticAttnLSTM
 from competition.evaluation.runtime_guard import load_agent_instance
+
+try:
+	from training import encode_obs, DQNAgent, DQfDAgent
+	from training.SQIL import encode_obs as sqil_encode_obs
+	from training.bc_ppo_lstm import BC_PPO_LSTM_Agent, is_bc_ppo_lstm_checkpoint
+	from training.bc_ppo_lstm_attn_selfplay import ActorCriticAttnLSTM
+except Exception:
+	encode_obs = None
+	DQNAgent = None
+	DQfDAgent = None
+	sqil_encode_obs = None
+	BC_PPO_LSTM_Agent = None
+	is_bc_ppo_lstm_checkpoint = None
+	ActorCriticAttnLSTM = None
 
 class Viewer:
 	PLAYER_COLORS = [(220, 50, 50), (50, 50, 220), (30, 150, 30), (200, 140, 0)]
