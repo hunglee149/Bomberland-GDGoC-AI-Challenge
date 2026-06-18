@@ -4,7 +4,7 @@ Tài liệu này mô tả agent đang được nộp trong `submission/agent.py`
 
 ## Tổng Quan
 
-Agent `hbt` là agent rule-based, không dùng reinforcement learning. Chiến thuật hiện tại là **ưu tiên sống sót trước**, nhưng vẫn tối ưu điểm tie-break của server.
+Agent `hbt` mặc định đang chạy rule-based policy để nộp bài ổn định. Trong code có thêm một nhánh DQN reinforcement learning policy làm advisor, nhưng nhánh này đang để experimental và chỉ bật qua candidate `hybrid_rl` khi benchmark.
 
 Thứ tự ưu tiên chính:
 
@@ -40,6 +40,16 @@ Mỗi turn, agent xử lý theo thứ tự:
 9. Tìm vị trí có thể gây áp lực lên enemy.
 10. Nếu không có mục tiêu rõ ràng, chọn nước đi an toàn nhất.
 
+Nếu `RL_ENABLED=True`, sau khi rule policy chọn xong action, agent hỏi thêm DQN policy nếu checkpoint load được. DQN chỉ được override khi:
+
+- Agent không đang trong danger trong 6 tick tới.
+- Không có enemy cầm bom đứng cùng ô hoặc kề ô.
+- Action hợp lệ, không đứng yên, không đi vào danger gần.
+- Nếu đặt bom thì bomb spot phải có giá trị và có đường thoát.
+- Safety score không thấp hơn rule action quá nhiều.
+- Action nằm trong candidate set do rule/safety tạo.
+- Q-value của DQN phải cao hơn rule action một margin nhỏ.
+
 ## Safety Model
 
 Agent tính blast của từng quả bom theo radius của owner tại thời điểm đặt bom. Nếu một quả bom nằm trong blast của quả bom khác có timer sớm hơn, timer của quả bom đó được cập nhật theo chain reaction.
@@ -51,6 +61,36 @@ Các hàm quan trọng:
 - `find_safe_move`: chọn nước đi an toàn, phạt nặng việc đứng yên trong blast.
 - `safety_score`: BFS theo thời gian để kiểm tra có sống qua horizon hay không.
 - `trap_risk`: phạt dead-end, enemy cầm bom ở gần, và line-of-fire của enemy.
+- `hybrid_action`: cho DQN đề xuất action sau rule policy.
+- `safe_rl_override`: lọc action RL bằng legality, safety, escape và trap-risk.
+
+## Reinforcement Learning
+
+RL policy ưu tiên checkpoint narrow-RL mới:
+
+```text
+submission/rl_policy.pth
+```
+
+Nếu chưa có checkpoint này, agent có thể dùng checkpoint DQN cũ:
+
+```text
+submission/2737502_global_step.pth
+```
+
+Agent sẽ load checkpoint cùng thư mục với `submission/agent.py`. Khi chạy local trong repo, nếu file không có trong `submission/`, agent có thể fallback sang:
+
+```text
+agent/dqn_agent/2737502_global_step.pth
+```
+
+Nếu thiếu checkpoint hoặc không import được `torch`, agent tự fallback về rule-based policy.
+
+Hiện benchmark gần nhất vẫn cho thấy `rule_only` tốt hơn `hybrid_rl`, nên `RL_ENABLED` đang mặc định là `False` trong `submission/agent.py`. Dùng script sau để tiếp tục train/evaluate RL:
+
+```powershell
+python -u .\scripts\team\rl_improve_loop.py --device cuda
+```
 
 ## Heuristic Hiện Tại
 
@@ -127,7 +167,7 @@ File nộp là:
 submission.zip
 ```
 
-Zip phải chứa `agent.py` ở root. Kiểm tra bằng:
+Với bản rule-only hiện tại, zip chỉ cần chứa `agent.py` ở root. Kiểm tra bằng:
 
 ```powershell
 tar -tf .\submission.zip
@@ -138,3 +178,5 @@ Kết quả đúng:
 ```text
 agent.py
 ```
+
+Nếu sau này `hybrid_rl` vượt `rule_only` ổn định, zip thêm `rl_policy.pth` ở root và bật `RL_ENABLED=True`.

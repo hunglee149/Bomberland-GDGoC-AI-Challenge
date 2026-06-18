@@ -32,6 +32,12 @@ BASELINE_CLASSES = [
 
 CANDIDATES = {
     "current": {},
+    "rule_only": {
+        "RL_ENABLED": False,
+    },
+    "hybrid_rl": {
+        "RL_ENABLED": True,
+    },
     "safer": {
         "MOVE_OPEN_WEIGHT": 18,
         "SAFE_TILE_BONUS": 45,

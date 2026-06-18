@@ -1,4 +1,54 @@
 from collections import deque
+from pathlib import Path
+
+try:
+    import numpy as np
+    import torch
+    import torch.nn as nn
+except Exception:
+    np = None
+    torch = None
+    nn = None
+
+
+class DQNModel(nn.Module if nn is not None else object):
+    def __init__(self, map_shape, aux_dim, output_dim):
+        if nn is None:
+            raise RuntimeError("torch is not available")
+
+        super().__init__()
+        c, h, w = map_shape
+        self.map_encoder = nn.Sequential(
+            nn.Conv2d(c, 32, kernel_size=3, padding=1),
+            nn.ReLU(),
+            nn.Conv2d(32, 64, kernel_size=3, padding=1),
+            nn.ReLU(),
+            nn.Conv2d(64, 64, kernel_size=3, padding=1),
+            nn.ReLU(),
+        )
+
+        with torch.no_grad():
+            dummy = torch.zeros(1, c, h, w)
+            conv_out_dim = self.map_encoder(dummy).reshape(1, -1).size(1)
+
+        self.aux_encoder = nn.Sequential(
+            nn.Linear(aux_dim, 32),
+            nn.ReLU(),
+            nn.Linear(32, 32),
+            nn.ReLU(),
+        )
+        self.head = nn.Sequential(
+            nn.Linear(conv_out_dim + 32, 256),
+            nn.ReLU(),
+            nn.Linear(256, 128),
+            nn.ReLU(),
+            nn.Linear(128, output_dim),
+        )
+
+    def forward(self, map_x, aux_x):
+        map_feat = self.map_encoder(map_x).reshape(map_x.size(0), -1)
+        aux_feat = self.aux_encoder(aux_x)
+        return self.head(torch.cat([map_feat, aux_feat], dim=1))
 
 
 class Agent:
@@ -27,13 +77,33 @@ class Agent:
     ENEMY_LINE_BASE = 34
     ENEMY_NEAR_BASE = 19
     TARGET_CANDIDATE_LIMIT = 64
+    RL_ENABLED = False
+    RL_CHECKPOINT_NAMES = ("rl_policy.pth", "2737502_global_step.pth")
+    RL_MIN_SAFETY = 70
+    RL_MAX_TRAP_RISK = 72
+    RL_MAX_RULE_SAFETY_DROP = 28
+    RL_CANDIDATE_MARGIN = 30
+    RL_MAX_CANDIDATES = 3
+    RL_Q_MARGIN = 0.05
 
     def __init__(self, agent_id: int):
         self.agent_id = int(agent_id)
         self.last_positions = deque(maxlen=6)
         self._safety_cache = {}
+        self.rl_model = None
+        self.rl_device = None
+        self.rl_map_shape = (9, 13, 13)
+        self.rl_aux_dim = 3
+        self.rl_num_actions = 6
+        self.rl_available = self.RL_ENABLED and self.load_rl_policy()
 
     def act(self, obs: dict) -> int:
+        rule_action = self.rule_action(obs)
+        if not self.rl_available:
+            return rule_action
+        return self.hybrid_action(obs, rule_action)
+
+    def rule_action(self, obs: dict) -> int:
         grid = obs["map"]
         players = obs["players"]
         bombs = obs["bombs"]
@@ -101,6 +171,320 @@ class Agent:
 
         action = self.find_safe_move(grid, my_pos, bomb_list, danger, players)
         return action if action is not None else self.STOP
+
+    def load_rl_policy(self):
+        if torch is None or np is None:
+            return False
+
+        base_dir = Path(__file__).resolve().parent
+        candidates = []
+        for name in self.RL_CHECKPOINT_NAMES:
+            candidates.append(base_dir / name)
+            candidates.append(base_dir.parent / "agent" / "dqn_agent" / name)
+
+        checkpoint_path = None
+        for path in candidates:
+            if path.exists():
+                checkpoint_path = path
+                break
+        if checkpoint_path is None:
+            return False
+
+        try:
+            self.rl_device = torch.device("cpu")
+            try:
+                checkpoint = torch.load(
+                    str(checkpoint_path),
+                    map_location=self.rl_device,
+                    weights_only=False,
+                )
+            except TypeError:
+                checkpoint = torch.load(str(checkpoint_path), map_location=self.rl_device)
+
+            input_spec = checkpoint.get(
+                "input_spec",
+                checkpoint.get("input_shape", checkpoint.get("input_dim")),
+            )
+            if input_spec is not None:
+                self.rl_map_shape = tuple(input_spec[0])
+                self.rl_aux_dim = int(input_spec[1])
+            self.rl_num_actions = int(checkpoint.get("num_actions", 6))
+
+            self.rl_model = DQNModel(self.rl_map_shape, self.rl_aux_dim, self.rl_num_actions)
+            self.rl_model.load_state_dict(checkpoint["model_state_dict"])
+            self.rl_model.to(self.rl_device)
+            self.rl_model.eval()
+            return True
+        except Exception:
+            self.rl_model = None
+            return False
+
+    def hybrid_action(self, obs, rule_action):
+        try:
+            grid = obs["map"]
+            players = obs["players"]
+            bombs = obs["bombs"]
+
+            if self.agent_id >= len(players) or int(players[self.agent_id][2]) == 0:
+                return rule_action
+
+            me = players[self.agent_id]
+            my_pos = (int(me[0]), int(me[1]))
+            bomb_list, danger = self.get_bomb_info(grid, players, bombs)
+            soonest_danger = self.first_danger_time(my_pos, danger)
+            if soonest_danger is not None and soonest_danger <= 6:
+                return rule_action
+            if self.close_enemy_with_bomb(players, my_pos, max_dist=1):
+                return rule_action
+
+            map_state, aux_state = self.encode_rl_obs(obs)
+            map_tensor = torch.from_numpy(map_state).unsqueeze(0).to(self.rl_device)
+            aux_tensor = torch.from_numpy(aux_state).unsqueeze(0).to(self.rl_device)
+            with torch.no_grad():
+                q_values = self.rl_model(map_tensor, aux_tensor)[0]
+
+            candidate_actions = self.narrow_rl_candidates(
+                grid,
+                players,
+                bombs,
+                my_pos,
+                bomb_list,
+                danger,
+                rule_action,
+            )
+            if len(candidate_actions) <= 1:
+                return rule_action
+
+            ranked_actions = sorted(
+                candidate_actions,
+                key=lambda action: float(q_values[int(action)].item()),
+                reverse=True,
+            )
+            for rl_action in ranked_actions:
+                rl_action = int(rl_action)
+                if rl_action == rule_action:
+                    return rule_action
+                if rule_action in candidate_actions:
+                    q_gap = float(q_values[rl_action].item()) - float(q_values[rule_action].item())
+                    if q_gap < self.RL_Q_MARGIN:
+                        continue
+                if self.safe_rl_override(
+                    grid,
+                    players,
+                    bombs,
+                    my_pos,
+                    bomb_list,
+                    danger,
+                    rule_action,
+                    rl_action,
+                ):
+                    return rl_action
+        except Exception:
+            return rule_action
+
+        return rule_action
+
+    def narrow_rl_candidates(self, grid, players, bombs, my_pos, bomb_list, danger, rule_action):
+        if rule_action == self.BOMB:
+            return [self.BOMB]
+
+        soonest_danger = self.first_danger_time(my_pos, danger)
+        if soonest_danger is not None and soonest_danger <= 6:
+            return [rule_action]
+        if self.close_enemy_with_bomb(players, my_pos, max_dist=1):
+            return [rule_action]
+
+        scored = []
+        for action in self.MOVE_ACTIONS:
+            score = self.rl_candidate_score(grid, players, bomb_list, danger, my_pos, action)
+            if score is not None:
+                scored.append((score, action))
+
+        if rule_action not in self.MOVE_ACTIONS:
+            return [rule_action]
+
+        rule_score = self.rl_candidate_score(grid, players, bomb_list, danger, my_pos, rule_action)
+        if rule_score is None:
+            return [rule_action]
+
+        threshold = rule_score - self.RL_CANDIDATE_MARGIN
+        candidates = {rule_action}
+        for score, action in scored:
+            if score >= threshold:
+                candidates.add(action)
+
+        ordered = sorted(
+            candidates,
+            key=lambda action: self.rl_candidate_score(
+                grid,
+                players,
+                bomb_list,
+                danger,
+                my_pos,
+                action,
+            )
+            or -999999,
+            reverse=True,
+        )
+        if rule_action in ordered:
+            ordered.remove(rule_action)
+        return [rule_action] + ordered[: self.RL_MAX_CANDIDATES - 1]
+
+    def rl_candidate_score(self, grid, players, bomb_list, danger, my_pos, action):
+        if action not in self.MOVE_ACTIONS:
+            return None
+
+        pos = self.next_pos(my_pos, action)
+        if not self.can_stand(grid, pos, 1, bomb_list, danger):
+            return None
+
+        safety = self.safety_score(grid, pos, bomb_list, danger, start_time=1)
+        if safety < self.RL_MIN_SAFETY:
+            return None
+
+        trap = self.trap_risk(grid, pos, bomb_list, danger, players, time=1)
+        if trap > self.RL_MAX_TRAP_RISK:
+            return None
+
+        bomb_positions = {b["pos"] for b in bomb_list if b["timer"] >= 1}
+        score = safety - trap
+        score += self.open_count(grid, pos, bomb_positions) * self.MOVE_OPEN_WEIGHT
+
+        danger_time = self.first_danger_time(pos, danger, from_time=1)
+        if danger_time is None:
+            score += self.SAFE_TILE_BONUS
+        elif danger_time <= 2:
+            return None
+
+        me = players[self.agent_id]
+        radius = min(5, int(me[4]) + 1)
+        score += self.boxes_hit(grid, pos, radius) * (self.BOX_TARGET_WEIGHT // 2)
+
+        for enemy in self.get_enemies(players):
+            dist = abs(pos[0] - enemy[0]) + abs(pos[1] - enemy[1])
+            if self.in_blast_line(grid, pos, enemy, radius):
+                score += max(0, self.ENEMY_LINE_BASE - dist)
+            elif dist <= 4:
+                score += max(0, self.ENEMY_NEAR_BASE - dist * 3)
+
+        if pos in self.last_positions:
+            score -= 6
+        return score
+
+    def encode_rl_obs(self, obs):
+        grid = obs["map"]
+        players = obs["players"]
+        bombs = obs["bombs"]
+        height, width = grid.shape
+
+        channels = []
+        for cell_value in (0, 1, 2, 3, 4):
+            channels.append((grid == cell_value).astype(np.float32))
+
+        my_pos = np.zeros((height, width), dtype=np.float32)
+        enemy_pos = np.zeros((height, width), dtype=np.float32)
+
+        me = players[self.agent_id]
+        my_alive = int(me[2]) == 1
+        if my_alive:
+            my_pos[int(me[0]), int(me[1])] = 1.0
+
+        any_enemy_alive = 0.0
+        for i, player in enumerate(players):
+            if i == self.agent_id or int(player[2]) == 0:
+                continue
+            enemy_pos[int(player[0]), int(player[1])] = 1.0
+            any_enemy_alive = 1.0
+
+        bomb_timer = np.zeros((height, width), dtype=np.float32)
+        bomb_owned = np.zeros((height, width), dtype=np.float32)
+        for bomb in bombs:
+            r, c, timer, owner = bomb
+            r, c = int(r), int(c)
+            bomb_timer[r, c] = max(bomb_timer[r, c], float(timer) / 7.0)
+            bomb_owned[r, c] = 1.0 if int(owner) == self.agent_id else 0.0
+
+        map_state = np.stack(
+            [
+                *channels,
+                my_pos,
+                enemy_pos,
+                bomb_timer,
+                bomb_owned,
+            ],
+            axis=0,
+        ).astype(np.float32)
+        aux_state = np.array(
+            [
+                float(me[3]) / 5.0,
+                float(me[4]) / 5.0,
+                any_enemy_alive,
+            ],
+            dtype=np.float32,
+        )
+        return map_state, aux_state
+
+    def safe_rl_override(
+        self,
+        grid,
+        players,
+        bombs,
+        my_pos,
+        bomb_list,
+        danger,
+        rule_action,
+        rl_action,
+    ):
+        if rl_action < self.STOP or rl_action > self.BOMB:
+            return False
+        if rl_action == self.STOP:
+            return False
+
+        if rl_action == self.BOMB:
+            me = players[self.agent_id]
+            bombs_left = int(me[3])
+            my_radius = min(5, int(me[4]) + 1)
+            bomb_positions = {b["pos"] for b in bomb_list}
+            enemies = self.get_enemies(players)
+            if not self.can_place_bomb(my_pos, bombs_left, bomb_positions, danger):
+                return False
+            if not self.good_bomb_spot(grid, my_pos, enemies, my_radius):
+                return False
+            next_bombs, next_danger = self.get_bomb_info(
+                grid,
+                players,
+                bombs,
+                extra_bombs=[(my_pos, self.agent_id, my_radius, 7)],
+            )
+            return self.has_escape_path(grid, my_pos, next_bombs, next_danger, players)
+
+        if rl_action not in self.MOVE_ACTIONS:
+            return False
+
+        rl_pos = self.next_pos(my_pos, rl_action)
+        if not self.can_stand(grid, rl_pos, 1, bomb_list, danger):
+            return False
+
+        rl_danger_time = self.first_danger_time(rl_pos, danger, from_time=1)
+        if rl_danger_time is not None and rl_danger_time <= 2:
+            return False
+
+        rl_safety = self.safety_score(grid, rl_pos, bomb_list, danger, start_time=1)
+        if rl_safety < self.RL_MIN_SAFETY:
+            return False
+
+        rl_trap_risk = self.trap_risk(grid, rl_pos, bomb_list, danger, players, time=1)
+        if rl_trap_risk > self.RL_MAX_TRAP_RISK:
+            return False
+
+        if rule_action in self.MOVES:
+            rule_pos = self.next_pos(my_pos, rule_action)
+            if self.can_stand(grid, rule_pos, 1, bomb_list, danger):
+                rule_safety = self.safety_score(grid, rule_pos, bomb_list, danger, start_time=1)
+                if rl_safety + self.RL_MAX_RULE_SAFETY_DROP < rule_safety:
+                    return False
+
+        return True
 
     def get_enemies(self, players):
         enemies = []
