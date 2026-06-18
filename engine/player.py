@@ -5,10 +5,10 @@ class Player:
     MAX_BOMB_RADIUS = 5
     MAX_BOMB_CAPACITY = 5
     STOP = 0
-    LEFT = 1
-    RIGHT = 2
-    UP = 3
-    DOWN = 4
+    LEFT = 1  # Note: Visually moves UP
+    RIGHT = 2 # Note: Visually moves DOWN
+    UP = 3    # Note: Visually moves LEFT
+    DOWN = 4  # Note: Visually moves RIGHT
     PLACE_BOMB = 5
     
     def __init__(self, player_id, row, col):
@@ -16,6 +16,7 @@ class Player:
         self.x = row
         self.y = col
         self.alive = True
+        self.max_bombs = 1
         self.bombs_left = 1
         self.bomb_radius_bonus = 0
         self.stats = {'kills': 0, 'boxes': 0, 'items': 0, 'bombs': 0}
