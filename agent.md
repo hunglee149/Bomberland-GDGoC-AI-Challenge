@@ -37,7 +37,7 @@ Mỗi turn, agent xử lý theo thứ tự:
    - radius nếu radius còn thấp.
 7. Đi tới vị trí phá được nhiều box theo radius hiện tại.
 8. Nhặt item thường nếu gần và an toàn.
-9. Tìm vị trí có thể gây áp lực lên enemy.
+9. Tìm vị trí có thể gây áp lực lên enemy; nếu map đã hết box, agent chase enemy xa hơn để tăng cơ hội tạo kill/tie-break.
 10. Nếu không có mục tiêu rõ ràng, chọn nước đi an toàn nhất.
 
 Nếu `RL_ENABLED=True`, sau khi rule policy chọn xong action, agent hỏi thêm DQN policy nếu checkpoint load được. DQN chỉ được override khi:
@@ -144,9 +144,9 @@ Kết quả gần nhất:
 
 ```text
 RandomAgent x3: 20/20 wins
-Gauntlet rule + mixed + tactical: rank0 11/15, avg_rank 0.27
-Estimate 15 matches: score 113.03, avg rank 0.00
-Runtime p95: khoảng 17-39ms tùy seed
+Gauntlet seed 926653: rank0 21/30, avg_rank 0.30, survive 1.00
+Gauntlet seed 777777: rank0 26/30, avg_rank 0.20, survive 1.00
+Gauntlet seed 123456: rank0 24/30, avg_rank 0.20, survive 1.00
 ```
 
 ## Tune Tiếp

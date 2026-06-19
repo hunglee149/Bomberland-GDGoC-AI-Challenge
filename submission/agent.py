@@ -165,7 +165,16 @@ class Agent:
         if action is not None:
             return action
 
-        action = self.move_to_enemy(grid, players, my_pos, enemies, bomb_list, danger, my_radius)
+        action = self.move_to_enemy(
+            grid,
+            players,
+            my_pos,
+            enemies,
+            bomb_list,
+            danger,
+            my_radius,
+            chase_far=self.count_cells(grid, 2) == 0,
+        )
         if action is not None:
             return action
 
@@ -580,7 +589,7 @@ class Agent:
 
         return self.bfs_to_best_target(grid, start, targets, bombs, danger, max_depth=16, players=players)
 
-    def move_to_enemy(self, grid, players, start, enemies, bombs, danger, radius):
+    def move_to_enemy(self, grid, players, start, enemies, bombs, danger, radius, chase_far=False):
         if not enemies:
             return None
 
@@ -599,6 +608,8 @@ class Agent:
                         score = self.ENEMY_LINE_BASE - min(dist, 8)
                     elif dist <= 4:
                         score = self.ENEMY_NEAR_BASE - dist * 3
+                    elif chase_far and dist <= 10:
+                        score = 12 - dist
                     else:
                         score = 0
                     best = max(best, score)
@@ -606,7 +617,16 @@ class Agent:
                 if best > 0:
                     targets[pos] = best
 
-        return self.bfs_to_best_target(grid, start, targets, bombs, danger, max_depth=12, players=players)
+        max_depth = 18 if chase_far else 12
+        return self.bfs_to_best_target(grid, start, targets, bombs, danger, max_depth=max_depth, players=players)
+
+    def count_cells(self, grid, cell_value):
+        count = 0
+        for r in range(grid.shape[0]):
+            for c in range(grid.shape[1]):
+                if int(grid[r, c]) == cell_value:
+                    count += 1
+        return count
 
     def find_safe_move(self, grid, start, bombs, danger, players=None, urgent_time=None):
         best_action = None

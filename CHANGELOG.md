@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-06-19
+
+### Added
+- Added extra rule-agent tuning candidates around farm/safety/pressure tradeoffs in `scripts/team/tune_rule_agent.py`.
+- Added `scripts/team/analyze_rule_failures.py` to inspect non-rank0 matches and optionally save replay JSON files for `scripts/participant/replay_viewer.py`.
+
+### Evaluated
+- Re-tested baseline rule-only agent on `rule`, `mixed`, and `tactical` suites with seed `926653`.
+- Explored farm-heavy, open-space, low-escape, safer-farm, and pressure-farm variants.
+- Analyzed rank-1 failures and saved local replay logs under `logs/rule_failures/`.
+- Tested stricter bomb escape validation and endgame enemy pressure, but both reduced benchmark score and were reverted.
+- Aggregated failures from seeds `926653`, `123456`, and `777777`; most losses were tie-break losses caused by enemy kill advantage after boxes were exhausted.
+
+### Result
+- Kept `submission/agent.py` rule-only and added a narrow no-box late-game chase mode so the agent pursues enemy pressure only after all boxes are gone.
+- Final benchmark for seed `926653`: `obj=19350.0 rank0=21/30 avg_rank=0.30 survive=1.00 k/b/i/bm=0.37/6.83/8.33/31.33`.
+- Final benchmark for seed `777777`: `obj=25122.4 rank0=26/30 avg_rank=0.20 survive=1.00 k/b/i/bm=0.50/7.80/7.73/26.83`.
+- Final benchmark for seed `123456`: `obj=23105.3 rank0=24/30 avg_rank=0.20 survive=1.00 k/b/i/bm=0.33/7.37/8.50/29.77`.
+- Repackaged `submission.zip` as a flat submission containing only `agent.py`.
+
 ## 2026-06-18
 
 ### Added
